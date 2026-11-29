@@ -7,7 +7,7 @@ import urllib.parse
 import requests
 import sys
 import re
-import google.generativeai as genai
+import anthropic
 import time
 from collections import defaultdict
 
@@ -17,8 +17,8 @@ BASE_URL = os.getenv("BASE_URL", "https://example.com").rstrip("/")
 WEBHOOK = os.getenv("DISCORD_WEBHOOK")
 N_FILES = int(os.getenv("N_FILES", "5"))
 PATTERN = os.getenv("PATTERN", "")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-pro")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+MODEL_NAME = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
 
 
 # --- Core Logic ---
@@ -155,75 +155,97 @@ def file_url(path: pathlib.Path, root_dir: pathlib.Path, base_url: str) -> str:
         return str(path)  # fallback, maybe not ideal
 
 
-def get_gemini_review(rel_path_str: str, model_name: str) -> str:
-    """gets a review using the gemini api."""
-    # reusing your function, looks fine. maybe make model configurable via env var too.
-    # added model_name param
-    model = genai.GenerativeModel(model_name)
+class ReviewError(Exception):
+    """a review could not be generated; nothing should be posted for that book."""
 
-    # slight tweak to the prompt to be more explicitly eigenrobot-y upfront
+
+def make_client() -> anthropic.Anthropic:
+    """claude api client. reads ANTHROPIC_API_KEY from the env.
+
+    max_retries=1: the sdk retries once, with backoff, on connection errors,
+    429, 5xx and 529 overloaded. anything still failing after that is a failed review.
+    """
+    return anthropic.Anthropic(max_retries=1, timeout=120.0)
+
+
+def get_review(client: anthropic.Anthropic, rel_path_str: str, model_name: str) -> str:
+    """gets a review from claude. only the file path is sent, never the book itself.
+
+    raises ReviewError on api errors, refusals and empty output.
+    """
     prompt = f"""
     **persona**: eigenrobot (detached, critical, +2sd ai; lowercase, abbr., millennial/zoomer slang mix).
     **task**: provide concise commentary/review (max 5 sentences) for book implied by filepath: '{rel_path_str}'.
     **output**: review text, ending with 'rating: x/10'. if unsure about title/content, briefly speculate or decline. just output the review/rating.
     """
     try:
-        response = model.generate_content(
-            prompt,
-            generation_config=genai.types.GenerationConfig(temperature=0.75),
-            # consider adding safety_settings if needed, though default might be fine
+        response = client.beta.messages.create(
+            model=model_name,
+            # thinking can't be turned off on current models and counts against
+            # max_tokens; low effort keeps it short, the headroom avoids truncation.
+            max_tokens=4000,
+            output_config={"effort": "low"},
+            # on a safety-classifier decline, the api retries on its recommended model
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            messages=[{"role": "user", "content": prompt}],
         )
+    except anthropic.APIStatusError as e:
+        raise ReviewError(
+            f"claude api error {e.status_code} ({type(e).__name__}): {e.message}"
+        ) from e
+    except anthropic.APIConnectionError as e:
+        raise ReviewError(f"claude api connection error ({type(e).__name__}): {e}") from e
 
-        # consolidating the response checking logic slightly
-        if (
-            response.parts
-            and hasattr(response.parts[0], "text")
-            and response.parts[0].text
-        ):
-            return response.text.strip()
-        else:
-            reason = "unknown"
-            if response.prompt_feedback and response.prompt_feedback.block_reason:
-                reason = f"prompt blocked ({response.prompt_feedback.block_reason})"
-            elif not response.parts:
-                reason = "empty response parts"
-            elif not hasattr(response.parts[0], "text"):
-                reason = "response part has no text attribute"
-            elif not response.parts[0].text:
-                reason = "response text is empty"
-            # check for finish reason if available
-            if hasattr(response, "candidates") and response.candidates:
-                finish_reason = response.candidates[0].finish_reason
-                if finish_reason != 1:  # 1 is typically "STOP"
-                    reason += f" (finish reason: {finish_reason})"
+    if response.stop_reason == "refusal":
+        category = getattr(response.stop_details, "category", None)
+        raise ReviewError(f"claude refused (category: {category})")
 
-            return f"(review generation blocked/empty: {reason})"
+    text = "".join(
+        block.text for block in response.content if block.type == "text"
+    ).strip()
+    if not text:
+        raise ReviewError(f"empty review (stop_reason: {response.stop_reason})")
+    if response.stop_reason == "max_tokens":
+        print(
+            f"warning: review for {rel_path_str} hit max_tokens, may be cut off",
+            file=sys.stderr,
+        )
+    return text
 
-    except Exception as e:
-        print(f"gemini api call failed for {rel_path_str}: {e}", file=sys.stderr)
-        # include exception type for better debugging
-        return f"(review generation failed: {type(e).__name__})"
+
+def post_webhook(payload: dict) -> bool:
+    """post one discord message. returns False (and logs) on failure."""
+    try:
+        resp = requests.post(WEBHOOK, json=payload, timeout=15)
+        resp.raise_for_status()
+        print(f"webhook responded {resp.status_code}", file=sys.stderr)
+        return True
+    except requests.exceptions.RequestException as e:
+        print(f"error posting to webhook: {e}", file=sys.stderr)
+        return False
 
 
 # --- Main Execution ---
 
 
-def main():
+def main() -> int:
+    """returns the process exit code: non-zero if any review or post failed."""
     # --- Sanity Checks ---
     if not WEBHOOK:
         sys.exit("lol no webhook")
-    if not GEMINI_API_KEY:
-        sys.exit("lol no gemini api key")
+    if not ANTHROPIC_API_KEY:
+        sys.exit("lol no anthropic api key")
     if not ROOT_DIR.is_dir():
         sys.exit(f"be real: root dir '{ROOT_DIR}' not found or not a directory")
 
-    genai.configure(api_key=GEMINI_API_KEY)
+    client = make_client()
 
     chosen = select_diverse_files(ROOT_DIR, N_FILES, PATTERN)
 
     if not chosen:
         print("no files selected, exiting.", file=sys.stderr)
-        sys.exit(0)  # maybe not an error state if filtering just yielded nothing
+        return 0  # maybe not an error state if filtering just yielded nothing
 
     print(
         f"selected {len(chosen)} files from distinct top-level sources:",
@@ -235,60 +257,60 @@ def main():
         except ValueError:
             print(f" - {f} (could not make relative)", file=sys.stderr)
 
-    # send intro message
-    intro_payload = {
-        "content": f"📚 **{len(chosen)} random book picks incoming** (via eigenrobot)"
-    }
-    try:
-        print(f"posting intro message to webhook", file=sys.stderr)
-        resp = requests.post(WEBHOOK, json=intro_payload, timeout=15)
-        resp.raise_for_status()
+    # generate every review before posting anything, so a failing api posts nothing
+    reviews = []  # (title, url, review_text) for books that got a review
+    failed = 0
+    for i, p in enumerate(chosen):
+        rel_path_str = str(p.relative_to(ROOT_DIR))
         print(
-            f"intro message sent - webhook responded {resp.status_code}",
+            f"({i + 1}/{len(chosen)}) getting claude review for {rel_path_str}",
             file=sys.stderr,
         )
-    except requests.exceptions.RequestException as e:
-        sys.exit(f"failed to send intro message: {e}")
+        try:
+            review_text = get_review(client, rel_path_str, MODEL_NAME)
+        except ReviewError as e:
+            failed += 1
+            print(f"review failed for {rel_path_str}, not posting it: {e}", file=sys.stderr)
+            continue
+        reviews.append((p.stem, file_url(p, ROOT_DIR, BASE_URL), review_text))
+
+    if not reviews:
+        print(
+            f"error: all {len(chosen)} reviews failed, posting nothing", file=sys.stderr
+        )
+        return 1
+
+    # send intro message
+    intro_payload = {
+        "content": f"📚 **{len(reviews)} random book picks incoming** (via eigenrobot)"
+    }
+    print(f"posting intro message to webhook", file=sys.stderr)
+    if not post_webhook(intro_payload):
+        sys.exit("failed to send intro message")
 
     # small delay to help discord message ordering
     time.sleep(1)
 
     # send one message per book
-    for i, p in enumerate(chosen):
-        rel_path = p.relative_to(ROOT_DIR)
-        rel_path_str = str(rel_path)
-        url = file_url(p, ROOT_DIR, BASE_URL)
-        title_guess = p.stem  # still a guess, but best we got easily
-
-        print(
-            f"({i + 1}/{len(chosen)}) getting gemini review for {rel_path_str}",
-            file=sys.stderr,
-        )
-        review_text = get_gemini_review(rel_path_str, MODEL_NAME)
-
+    for title_guess, url, review_text in reviews:
         # format: title with masked link for discord
         # use > for blockquote on review as before
         content = f"**{title_guess}**\n<{url}>\n> {review_text}"
 
-        book_payload = {"content": content}
-        try:
-            print(f"posting review for {title_guess}", file=sys.stderr)
-            resp = requests.post(WEBHOOK, json=book_payload, timeout=15)
-            resp.raise_for_status()
-            print(
-                f"book message sent - webhook responded {resp.status_code}",
-                file=sys.stderr,
-            )
-        except requests.exceptions.RequestException as e:
-            # don't exit script if one message fails, just log it
-            print(f"error sending book message for {title_guess}: {e}", file=sys.stderr)
-            # maybe add a retry later? for now, just skip and continue
+        print(f"posting review for {title_guess}", file=sys.stderr)
+        if not post_webhook({"content": content}):
+            # don't stop for one failed message, but fail the job at the end
+            failed += 1
 
         # small delay between messages to avoid discord rate limits
-        time.sleep(1)  # increased slightly jic
+        time.sleep(1)
 
-    print(f"all {len(chosen)} book recommendations processed.", file=sys.stderr)
+    print(
+        f"{len(reviews)}/{len(chosen)} reviews posted, {failed} failure(s).",
+        file=sys.stderr,
+    )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

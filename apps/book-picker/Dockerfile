@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
   uv sync --frozen --no-dev
 
 RUN echo "Running tests..." && \
-    .venv/bin/python -m unittest /app/test_selector.py && \
+    cd /app && .venv/bin/python -m unittest test_selector.py test_review.py && \
     echo "Tests passed."
 
 FROM base
@@ -31,7 +31,7 @@ COPY --from=builder /app /app
 
 # Smoke test in the final stage: the venv's interpreter must exist here (it is a symlink to the
 # base image's Python) and the dependencies must import. Fails the build otherwise.
-RUN ["/app/.venv/bin/python", "-c", "import requests, google.generativeai"]
+RUN ["/app/.venv/bin/python", "-c", "import requests, anthropic"]
 
 # Environment variables
 ENV PATH="/app/.venv/bin:$PATH" \

@@ -11,7 +11,7 @@
       systems = ["x86_64-linux" "aarch64-linux" "aarch64-darwin" "x86_64-darwin"];
       perSystem = {pkgs, ...}: {
         devShells.default = let
-          myPy = pkgs.python313.withPackages (ps: with ps; [google-generativeai requests]);
+          myPy = pkgs.python313.withPackages (ps: with ps; [anthropic requests]);
         in
           pkgs.mkShell {
             packages = with pkgs; [
