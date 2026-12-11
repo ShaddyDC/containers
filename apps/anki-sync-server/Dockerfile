@@ -1,7 +1,7 @@
-FROM rust:1.99.1@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS builder
+FROM rust:1.100.0@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS builder
 
 # renovate: datasource=github-releases depName=ankitects/anki versioning=loose
-ARG ANKI_VERSION=26.09.4
+ARG ANKI_VERSION=26.09.5
 
 RUN apt-get update && apt-get install -y build-essential protobuf-compiler ca-certificates && apt-get clean && rm -rf /var/lib/apt/lists/*
 
