@@ -9,6 +9,12 @@
       "description": "Hold: anki-sync-server does not build with Anki 26.11 (rslib's build script fails in the rust builder, 2026-12-20, after #207). Remove once apps/anki-sync-server/Dockerfile builds it; check client compatibility before the cluster bump.",
       "matchDepNames": ["ankitects/anki"],
       "allowedVersions": "!/^26\\.11(\\.|$)/"
+    },
+    {
+      "description": "Hold: with the rust 1.100.0 builder, anki-sync-server fails in rslib's build script for every Anki version (26.09.4 too, 2026-12-20); 1.99.1 built it. Remove together with the Anki hold once the Dockerfile builds on 1.100.",
+      "matchFileNames": ["apps/anki-sync-server/Dockerfile"],
+      "matchDepNames": ["rust"],
+      "allowedVersions": "!/^1\\.100\\./"
     }
   ]
 }
