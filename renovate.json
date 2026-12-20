@@ -3,5 +3,12 @@
   "extends": [
     "local>ShaddyDC/renovate-config",
     "customManagers:dockerfileVersions"
+  ],
+  "packageRules": [
+    {
+      "description": "Hold: anki-sync-server does not build with Anki 26.11 (rslib's build script fails in the rust builder, 2026-12-20, after #207). Remove once apps/anki-sync-server/Dockerfile builds it; check client compatibility before the cluster bump.",
+      "matchDepNames": ["ankitects/anki"],
+      "allowedVersions": "!/^26\\.11(\\.|$)/"
+    }
   ]
 }
