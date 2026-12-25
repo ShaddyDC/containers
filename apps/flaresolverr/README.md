@@ -30,7 +30,9 @@ docker run -d -p 8191:8191 ghcr.io/shaddydc/flaresolverr:latest
 
 the upstream image is pinned by digest and kept current via renovate bot.
 the debian packages are not pinned (debian security removes old versions), so the image only picks up
-a newer Chromium when it is rebuilt: `.github/workflows/rebuild-flaresolverr.yaml` rebuilds it without
-cache once a week and on manual dispatch.
+a newer Chromium when it is rebuilt. nothing rebuilds it on a schedule yet: the build runs on changes
+under `apps/` only, and it reuses cached layers. until a scheduled no-cache rebuild exists, a newer
+debian Chromium needs a change to the Dockerfile (for example raising `CHROMIUM_MIN_VERSION`, which
+also invalidates the cached package layer).
 
 drop this image once upstream publishes one with a fixed Chromium.
