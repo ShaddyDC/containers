@@ -30,9 +30,11 @@ docker run -d -p 8191:8191 ghcr.io/shaddydc/flaresolverr:latest
 
 the upstream image is pinned by digest and kept current via renovate bot.
 the debian packages are not pinned (debian security removes old versions), so the image only picks up
-a newer Chromium when it is rebuilt. nothing rebuilds it on a schedule yet: the build runs on changes
-under `apps/` only, and it reuses cached layers. until a scheduled no-cache rebuild exists, a newer
-debian Chromium needs a change to the Dockerfile (for example raising `CHROMIUM_MIN_VERSION`, which
-also invalidates the cached package layer).
+a newer Chromium when it is rebuilt. the minimum versions in the Dockerfile take care of that: renovate
+raises them when debian bookworm security has a newer version for amd64 and arm64, merging that PR runs
+the build, and the changed value invalidates the cached package layer. those PRs are not automerged.
+
+if upstream moves to another debian release, change `bookworm` in `renovate.json` and the suffix of the
+minimum versions.
 
 drop this image once upstream publishes one with a fixed Chromium.

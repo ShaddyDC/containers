@@ -4,7 +4,25 @@
     "local>ShaddyDC/renovate-config",
     "customManagers:dockerfileVersions"
   ],
+  "customDatasources": {
+    "debian-bookworm-security": {
+      "description": "Versions in debian bookworm security. Renovate's own deb datasource only finds Packages.gz there, and debian publishes only Packages.xz. Only versions already built for amd64 and arm64 count, the two platforms we build.",
+      "defaultRegistryUrlTemplate": "https://qa.debian.org/madison.php?package={{packageName}}&table=debian&s=bookworm-security&text=on",
+      "format": "plain",
+      "transformTemplates": [
+        "{\"releases\": [releases[$contains(version, \"amd64\") and $contains(version, \"arm64\")].{\"version\": $trim($split(version, \"|\")[1])}]}"
+      ]
+    }
+  },
   "packageRules": [
+    {
+      "description": "Security fixes from debian: any day and without the 7-day wait (the source has no release dates, so they would wait forever). In their own PR, and a person merges it.",
+      "matchDatasources": ["custom.debian-bookworm-security"],
+      "schedule": ["at any time"],
+      "minimumReleaseAge": null,
+      "groupName": "debian security packages",
+      "automerge": false
+    },
     {
       "description": "Hold: anki-sync-server does not build with Anki 26.11 (rslib's build script fails in the rust builder, 2026-12-20, after #207). Remove once apps/anki-sync-server/Dockerfile builds it; check client compatibility before the cluster bump.",
       "matchDepNames": ["ankitects/anki"],
