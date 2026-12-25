@@ -6,7 +6,11 @@ FROM ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4
 #   CVE-2026-111497  fixed in libbrotli1 1.0.9-2+deb12u1
 # This image only upgrades those packages from Debian security. The minimum
 # versions below make the build fail instead of publishing a vulnerable image.
-ARG CHROMIUM_MIN_VERSION=153.0.8010.36
+# Renovate raises them when debian security has a newer version. That is also
+# what triggers a rebuild, and it invalidates the cached package layer.
+# renovate: datasource=custom.debian-bookworm-security depName=chromium versioning=deb
+ARG CHROMIUM_MIN_VERSION=153.0.8010.36-1~deb12u1
+# renovate: datasource=custom.debian-bookworm-security depName=libbrotli1 versioning=deb
 ARG LIBBROTLI_MIN_VERSION=1.0.9-2+deb12u1
 
 USER root
