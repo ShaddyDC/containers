@@ -9,7 +9,7 @@ FROM ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4
 # Renovate raises them when debian security has a newer version. That is also
 # what triggers a rebuild, and it invalidates the cached package layer.
 # renovate: datasource=custom.debian-bookworm-security depName=chromium versioning=deb
-ARG CHROMIUM_MIN_VERSION=153.0.8010.36-1~deb12u1
+ARG CHROMIUM_MIN_VERSION=156.0.8078.159-1~deb12u1
 # renovate: datasource=custom.debian-bookworm-security depName=libbrotli1 versioning=deb
 ARG LIBBROTLI_MIN_VERSION=1.0.9-2+deb12u1
 
