@@ -21,6 +21,10 @@ COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
   uv sync --frozen --no-dev
 
+RUN echo "Running tests..." && \
+    cd /app && .venv/bin/python -m unittest discover -s tests && \
+    echo "Tests passed."
+
 FROM base
 
 COPY --from=builder /app /app
