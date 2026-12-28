@@ -43,7 +43,7 @@ config = {
 logging.basicConfig(
     level=config["log_level"],
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    datefmt="%y-%m-%d %h:%m:%s",
+    datefmt="%y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("qbit-sync")
 # tone down noisy libraries
@@ -104,6 +104,8 @@ class QbitSync:
         self.output_dir = cfg["output_dir"]
         self.desired_trackers = cfg["desired_trackers"]
         self.link_mode = cfg["link_mode"]
+        # everything that went wrong during the run; main() exits 1 when above 0
+        self.failures = 0
 
         if not self.desired_trackers:
             logger.warning(
@@ -142,6 +144,7 @@ class QbitSync:
             logger.exception(
                 f"unexpected error getting trackers for '{torrent_info['name']}': {e}"
             )
+            self.failures += 1
             return False
 
     def _get_torrent_properties(self, torrent_hash: str) -> Optional[Dict[str, Any]]:
@@ -205,6 +208,7 @@ class QbitSync:
         torrent_name = torrent_info.get("name", f"unknown_hash_{torrent_hash}")
         if not torrent_hash:
             logger.error(f"torrent info missing 'hash': {torrent_info}")
+            self.failures += 1
             return
 
         logger.info(f"processing torrent: {torrent_name}")
@@ -214,6 +218,7 @@ class QbitSync:
             logger.warning(
                 f"skipping torrent '{torrent_name}' due to error fetching properties."
             )
+            self.failures += 1
             return
 
         files = self._get_torrent_files(torrent_hash)
@@ -221,6 +226,7 @@ class QbitSync:
             logger.warning(
                 f"skipping torrent '{torrent_name}' due to error fetching file list."
             )
+            self.failures += 1
             return
 
         sanitized_name = sanitize_filename(torrent_name)
@@ -247,6 +253,7 @@ class QbitSync:
                 fail_count += 1
 
         if fail_count > 0:
+            self.failures += fail_count
             logger.warning(
                 f"finished processing '{torrent_name}' with {success_count} successful links/copies and {fail_count} failures."
             )
@@ -255,8 +262,10 @@ class QbitSync:
                 f"successfully processed '{torrent_name}' ({success_count} files)."
             )
 
-    def sync_torrents(self) -> None:
-        """main sync logic: find completed torrents and process them."""
+    def sync_torrents(self) -> int:
+        """main sync logic: find completed torrents and process them.
+
+        returns the number of failures (0 = everything synced)."""
         logger.info("starting sync run...")
         try:
             all_completed = self.client.torrents(
@@ -265,7 +274,8 @@ class QbitSync:
             logger.info(f"found {len(all_completed)} completed torrents.")
         except Exception as e:
             logger.exception(f"unexpected error retrieving torrent list: {e}")
-            return  # exit the function, main will exit
+            self.failures += 1
+            return self.failures
 
         processed_count = 0
         for torrent in all_completed:
@@ -278,8 +288,9 @@ class QbitSync:
                 )
 
         logger.info(
-            f"sync run finished. processed {processed_count} matching torrents."
+            f"sync run finished. processed {processed_count} matching torrents, {self.failures} failures."
         )
+        return self.failures
 
 
 def main():
@@ -294,8 +305,12 @@ def main():
     else:
         try:
             syncer = QbitSync(qbit_client, config)
-            syncer.sync_torrents()
-            logger.info("qbit-sync run complete.")
+            failures = syncer.sync_torrents()
+            if failures:
+                logger.error(f"qbit-sync run had {failures} failures.")
+                exit_code = 1
+            else:
+                logger.info("qbit-sync run complete.")
         except Exception as e:
             logger.exception(
                 f"an unexpected error occurred during the sync process: {e}"
