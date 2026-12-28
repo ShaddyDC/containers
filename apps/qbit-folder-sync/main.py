@@ -10,6 +10,7 @@ from typing import Dict, Any, Optional, List
 
 # using python-qbittorrent library (make sure it's installed)
 try:
+    import requests  # comes with python-qbittorrent
     from qbittorrent import Client
 except ImportError:
     print(
@@ -49,6 +50,19 @@ logger = logging.getLogger("qbit-sync")
 # tone down noisy libraries
 logging.getLogger("requests").setLevel(logging.WARN)
 logging.getLogger("urllib3").setLevel(logging.WARN)
+
+
+# a request to qbittorrent that fails with one of these is tried again: the connection was
+# reset or timed out, which says nothing about the torrent. an http error status is not in here.
+TRANSIENT_ERRORS = (
+    requests.exceptions.ConnectionError,
+    requests.exceptions.Timeout,
+    requests.exceptions.ChunkedEncodingError,
+    ConnectionError,
+    TimeoutError,
+)
+REQUEST_TRIES = 3
+REQUEST_RETRY_PAUSE = 1  # seconds before the second try; grows with each further try
 
 
 # --- helper functions ---
@@ -123,13 +137,33 @@ class QbitSync:
         logger.info(f"  - desired trackers: {self.desired_trackers or 'any'}")
         logger.info(f"  - link mode: {self.link_mode}")
 
+    def _request(self, what: str, func, *args, **kwargs):
+        """call the client; on a connection error try again, up to REQUEST_TRIES tries.
+
+        the last connection error and any other error are raised to the caller."""
+        for attempt in range(1, REQUEST_TRIES + 1):
+            try:
+                return func(*args, **kwargs)
+            except TRANSIENT_ERRORS as e:
+                if attempt == REQUEST_TRIES:
+                    raise
+                pause = REQUEST_RETRY_PAUSE * attempt
+                logger.warning(
+                    f"connection error {what} (try {attempt}/{REQUEST_TRIES}), retrying in {pause}s: {e}"
+                )
+                time.sleep(pause)
+
     def _is_desired_torrent(self, torrent_info: Dict[str, Any]) -> bool:
         """check if the torrent matches the desired trackers."""
         if not self.desired_trackers:
             return True  # sync all if no specific trackers are desired
 
         try:
-            trackers = self.client.get_torrent_trackers(torrent_info["hash"])
+            trackers = self._request(
+                "getting trackers",
+                self.client.get_torrent_trackers,
+                torrent_info["hash"],
+            )
             for tracker in trackers:
                 if any(dt in tracker["url"] for dt in self.desired_trackers):
                     logger.debug(
@@ -150,7 +184,9 @@ class QbitSync:
     def _get_torrent_properties(self, torrent_hash: str) -> Optional[Dict[str, Any]]:
         """fetch torrent properties."""
         try:
-            return self.client.get_torrent(torrent_hash)
+            return self._request(
+                "getting properties", self.client.get_torrent, torrent_hash
+            )
         except Exception as e:
             logger.exception(
                 f"unexpected error getting properties for hash {torrent_hash}: {e}"
@@ -160,7 +196,9 @@ class QbitSync:
     def _get_torrent_files(self, torrent_hash: str) -> Optional[List[Dict[str, Any]]]:
         """fetch list of files for a torrent."""
         try:
-            return self.client.get_torrent_files(torrent_hash)
+            return self._request(
+                "getting files", self.client.get_torrent_files, torrent_hash
+            )
         except Exception as e:
             logger.exception(
                 f"unexpected error getting files for hash {torrent_hash}: {e}"
@@ -268,8 +306,11 @@ class QbitSync:
         returns the number of failures (0 = everything synced)."""
         logger.info("starting sync run...")
         try:
-            all_completed = self.client.torrents(
-                filter="completed", get_torrent_generic_properties=False
+            all_completed = self._request(
+                "retrieving torrent list",
+                self.client.torrents,
+                filter="completed",
+                get_torrent_generic_properties=False,
             )
             logger.info(f"found {len(all_completed)} completed torrents.")
         except Exception as e:

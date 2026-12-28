@@ -39,4 +39,5 @@ docker run -e QBIT_URL=http://your-qbit-host:port \
 
 - hardlinks save space but require source/dest on same filesystem
 - runs once and exits - use with cron/k8s job/etc for scheduling
+- a request to qbittorrent that fails with a connection error (reset, timeout) is tried up to 3 times; the run exits 1 if anything could not be synced
 - output dir structure: `OUTPUT_DIR/[sanitized_torrent_name]/[file_paths]`
