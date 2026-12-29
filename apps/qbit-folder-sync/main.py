@@ -34,6 +34,9 @@ config = {
     "desired_trackers": set(
         filter(None, os.getenv("DESIRED_TRACKERS", "").split(","))
     ),  # comma-separated tracker urls (or parts)
+    "skip_categories": set(
+        filter(None, os.getenv("SKIP_CATEGORIES", "").split(","))
+    ),  # comma-separated qbittorrent categories that something else takes care of
     "link_mode": os.getenv("LINK_MODE", "hardlink").lower(),  # 'hardlink' or 'copy'
     "log_level": os.getenv("LOG_LEVEL", "INFO").upper(),
     "connection_retries": int(os.getenv("CONNECTION_RETRIES", "3")),
@@ -117,6 +120,7 @@ class QbitSync:
         self.input_dir = cfg["input_dir"]
         self.output_dir = cfg["output_dir"]
         self.desired_trackers = cfg["desired_trackers"]
+        self.skip_categories = cfg["skip_categories"]
         self.link_mode = cfg["link_mode"]
         # everything that went wrong during the run; main() exits 1 when above 0
         self.failures = 0
@@ -135,6 +139,7 @@ class QbitSync:
         logger.info(f"  - input dir: {self.input_dir}")
         logger.info(f"  - output dir: {self.output_dir}")
         logger.info(f"  - desired trackers: {self.desired_trackers or 'any'}")
+        logger.info(f"  - skipped categories: {self.skip_categories or 'none'}")
         logger.info(f"  - link mode: {self.link_mode}")
 
     def _request(self, what: str, func, *args, **kwargs):
@@ -320,6 +325,8 @@ class QbitSync:
 
         processed_count = 0
         for torrent in all_completed:
+            if torrent.get("category") in self.skip_categories:
+                continue
             if self._is_desired_torrent(torrent):
                 self.process_torrent(torrent)
                 processed_count += 1
