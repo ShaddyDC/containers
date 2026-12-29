@@ -46,7 +46,9 @@ class StubClient:
 
     def torrents(self, **filters):
         self._maybe_fail("torrents")
-        return [{"hash": t["hash"], "name": t["name"]} for t in self._torrents]
+        return [
+            {"hash": t["hash"], "name": t["name"], "category": t.get("category", "")} for t in self._torrents
+        ]
 
     def _by_hash(self, torrent_hash):
         return next(t for t in self._torrents if t["hash"] == torrent_hash)
@@ -151,6 +153,28 @@ class ExitCodeTest(SyncTestCase):
         self.assertEqual(self.run_main(client), 1)
         self.assertTrue((self.output_dir / "alpha" / "alpha" / "one.txt").exists())
         self.assertFalse((self.output_dir / "alpha" / "alpha" / "missing.txt").exists())
+
+
+class SkipCategoriesTest(SyncTestCase):
+    def test_torrents_of_a_skipped_category_are_left_alone(self):
+        self.add_source("alpha/one.txt")
+        client = StubClient(
+            [
+                {"hash": "a1", "name": "alpha", "files": ["alpha/one.txt"]},
+                {"hash": "b2", "name": "beta", "files": ["beta.epub"], "category": "bindery"},
+            ]
+        )
+        with mock.patch.dict(main.config, {"skip_categories": {"bindery"}}):
+            self.assertEqual(self.run_main(client), 0)
+        # not even its trackers are asked for
+        self.assertEqual(client.calls["files"], 1)
+        self.assertEqual([p.name for p in self.output_dir.iterdir()], ["alpha"])
+
+    def test_other_categories_and_no_setting_change_nothing(self):
+        torrent = {"hash": "b2", "name": "beta", "files": ["beta.epub"], "category": "bindery"}
+        for skip in (set(), {"other"}):
+            with self.subTest(skip=skip), mock.patch.dict(main.config, {"skip_categories": skip}):
+                self.assertEqual(self.run_main(StubClient([torrent])), 1)
 
 
 class RetryTest(SyncTestCase):

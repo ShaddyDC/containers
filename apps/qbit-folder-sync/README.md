@@ -30,6 +30,7 @@ docker run -e QBIT_URL=http://your-qbit-host:port \
 | `INPUT_DIR` | `/data/downloads` | local mount point for qbit files |
 | `OUTPUT_DIR` | `/data/output` | output directory |
 | `DESIRED_TRACKERS` | (none) | comma-separated tracker urls/fragments to filter by |
+| `SKIP_CATEGORIES` | (none) | comma-separated qbittorrent categories to leave alone, for example those another program imports |
 | `LINK_MODE` | `hardlink` | `hardlink` or `copy` |
 | `LOG_LEVEL` | `INFO` | python logging level |
 | `CONNECTION_RETRIES` | `3` | connection retry attempts |
